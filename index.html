@@ -1,3 +1,4 @@
+<!-- index.html | עודכן: 2026-12-12 14:15 (UTC+2) -->
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
@@ -477,7 +478,7 @@ const Hearts = (() => {
       if (trickWinner(tr) !== p) return false;
       return h[p].length === 0 || winsAll(h, [], p, nhb, p);
     };
-    return turn === p ? legal.some(tryCard) : legal.every(tryCard);
+    return legal.every(tryCard);   // forced: whatever anyone plays, p still wins every trick
   }
   // true if seat p can make sure it takes every trick that holds points, whatever the others play
   function takesAllPoints(hands, trick, turn, hb, p, memo) {
@@ -527,17 +528,15 @@ const Hearts = (() => {
     claimMemo = { key, val: r == null ? -1 : r, kind };
     return claimMemo.val;
   }
-  // fast check: the leader holds enough top cards in every suit
+  // fast check: every card the leader holds beats every card the others hold in that suit,
+  // so whatever the leader leads, it wins every trick (it cannot lose one even on purpose)
   function quickClaim(g) {
     const L = g.turn, mine = g.hands[L];
     for (const s of SUITS) {
       const my = mine.filter(c => suit(c) === s);
       if (!my.length) continue;
-      const opp = [0, 1, 2, 3].filter(p => p !== L).map(p => g.hands[p].filter(c => suit(c) === s).map(rank));
-      const most = Math.max(...opp.map(a => a.length));
-      if (!most) continue;
-      const top = Math.max(...opp.flat());
-      if (my.filter(c => rank(c) > top).length < most) return -1;
+      const opp = [0, 1, 2, 3].filter(p => p !== L).flatMap(p => g.hands[p].filter(c => suit(c) === s).map(rank));
+      if (opp.length && Math.min(...my.map(rank)) < Math.max(...opp)) return -1;
     }
     return L;
   }
@@ -1650,7 +1649,7 @@ const WBot = (() => {
   const isBot = s => !!(players[s] && players[s].bot);
 
   /* ---------- version check ---------- */
-  const APP_VER = 25;
+  const APP_VER = 26;
   function reloadFresh(v) {
     try { if (sessionStorage.getItem('cg-reload') === String(v)) return; sessionStorage.setItem('cg-reload', String(v)); } catch (e) { return; }
     const q = new URLSearchParams();
