@@ -1,4 +1,4 @@
-<!-- index.html | עודכן: 2026-12-12 14:15 (UTC+2) -->
+<!-- index.html | עודכן: 2026-12-12 19:00 (UTC+2) -->
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
@@ -250,6 +250,10 @@ tr.clk:hover td{background:rgba(201,162,74,.12)}
 .rtabs{display:flex;gap:8px;margin:0 0 10px}.rtabs .btn{flex:1;padding:8px 10px}
 .glink{align-self:flex-start;margin-inline-start:auto;background:none;border:0;color:#8e6f2a;text-decoration:underline;font:inherit;font-size:.85rem;padding:2px 4px;cursor:pointer}
 .ropts{display:flex;gap:10px}
+#claimBar{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 64px);z-index:40;width:max-content;max-width:min(92vw,520px);background:#2b0a11;color:#f6ead6;border:2px solid #c9a24a;border-radius:16px;padding:8px 14px;box-shadow:0 8px 22px rgba(0,0,0,.45);text-align:center;font-size:.92rem;line-height:1.35}
+#claimBar .cb-row{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:6px}
+#claimBar .btn{padding:6px 16px;font-size:.92rem}
+#claimBar .cb-note{display:block;opacity:.75;margin-top:4px;font-size:.78rem}
 #wopts{flex-wrap:wrap;align-items:flex-end}#wopts .field{flex:1 1 28%;min-width:0}#wopts input{width:100%;min-width:0;box-sizing:border-box}#wopts label{font-size:.8rem}
 .wsym{font-size:1.6em;line-height:1;vertical-align:-.12em;font-weight:700;color:#f6ead6}.wsym.red{color:#ff6b6b}
 .tag .wsym{font-size:1.45em}#sub .wsym{font-size:1.9em;color:var(--ink);margin-inline-start:4px}#sub .wsym.red{color:#c0392b}
@@ -393,7 +397,7 @@ const Hearts = (() => {
     g.taken = four(0); g.played = [];
     g.heartsBroken = false; g.tricksPlayed = 0;
     g.ready = four(false); g.moon = null; g.handDelta = null; g.winners = null;
-    g.turn = -1; g.leader = -1; g.playOut = false; g.qsBy = null; g.claiming = null; g.claimType = null; g.claimed = null; g.claimAck = four(false);
+    g.turn = -1; g.leader = -1; g.playOut = false; g.qsBy = null; g.claiming = null; g.claimType = null; g.claimed = null; g.claimAck = four(false); g.finishAck = null;
     if (g.passDir === 3) beginPlay(g); else g.phase = 'passing';
   }
   function setPass(g, seat, cards) {
@@ -424,7 +428,7 @@ const Hearts = (() => {
     g.trick = [];
   }
   function legalFor(g, seat) {
-    if (g.phase !== 'playing' || g.turn !== seat || g.claiming != null) return [];
+    if (g.phase !== 'playing' || g.turn !== seat) return [];   // play goes on during a claim until everyone confirms
     return legalPlays(g.hands[seat], g.trick, g.heartsBroken, g.tricksPlayed === 0);
   }
   function playCard(g, seat, card) {
@@ -447,9 +451,21 @@ const Hearts = (() => {
     g.lastTrick = { cards: g.trick, winner: w };
     g.trick = []; g.trickWinner = null;
     g.tricksPlayed++;
-    if (g.tricksPlayed === 13) endHand(g);
-    else { g.phase = 'playing'; g.leader = w; g.turn = w; }
+    if (g.tricksPlayed === 13) { g.claiming = null; g.claimType = null; g.finishAck = null; endHand(g); }
+    else { g.phase = 'playing'; g.leader = w; g.turn = w; settleClaims(g); }
     return true;
+  }
+  // between tricks: finish a fully confirmed claim, or drop one that is no longer certain
+  function settleClaims(g) {
+    if (g.claiming != null) {
+      if (g.tricksPlayed <= 11) {   // still certain after the trick just played?
+        const w = g.claiming; g.claiming = null;
+        if (claimant(g) === w) { g.claiming = w; g.claimType = claimMemo.kind || g.claimType; }
+        else { g.claimType = null; g.claimAck = four(false); return; }
+      }
+      if (g.claimAck.every(Boolean)) { claimAll(g); return; }
+    }
+    if (g.finishAck && g.finishAck.every(Boolean)) finishHand(g);
   }
   function endHand(g) {
     let delta = g.taken.slice();
@@ -567,13 +583,27 @@ const Hearts = (() => {
   function ackClaim(g, seat) {
     if (g.phase !== 'playing' || g.claiming == null) return false;
     g.claimAck[seat] = true;
-    if (g.claimAck.every(Boolean)) claimAll(g);
+    if (g.claimAck.every(Boolean) && !g.trick.length) claimAll(g);   // mid-trick: finishes after this trick
     return true;
   }
   const canFinish = g => g.phase === 'playing' && g.claiming == null && !g.trick.length && g.tricksPlayed < 13 &&
     g.taken.reduce((a, b) => a + b, 0) === 26;
+  // "all points are taken": play goes on until every human confirms ending the hand
+  function askFinish(g, isBot) {
+    if (!canFinish(g) || g.finishAck) return false;
+    g.finishAck = [0, 1, 2, 3].map(s => !!isBot(s));
+    if (g.finishAck.every(Boolean)) finishHand(g);
+    return true;
+  }
+  function ackFinish(g, seat) {
+    if (g.phase !== 'playing' || !g.finishAck) return false;
+    g.finishAck[seat] = true;
+    if (g.finishAck.every(Boolean) && !g.trick.length) finishHand(g);
+    return true;
+  }
   function finishHand(g) {
     if (!canFinish(g)) return false;
+    g.finishAck = null;
     g.hands = g.hands.map(() => []);
     endHand(g);
     return true;
@@ -586,7 +616,7 @@ const Hearts = (() => {
   }
   return { SUITS, SYM, SUIT_NAME, suit, rank, rankTxt, pts, sortHand, deal, passTarget,
     legalPlays, trickWinner, newGame, startHand, setPass, legalFor, playCard,
-    collectTrick, setReady, canFinish, finishHand, claimant, claimAll, startClaim, ackClaim, winsAll, takesAllPoints };
+    collectTrick, setReady, canFinish, finishHand, askFinish, ackFinish, claimant, claimAll, startClaim, ackClaim, winsAll, takesAllPoints };
 })();
 if (typeof module !== 'undefined') module.exports = Hearts;
 
@@ -1649,7 +1679,7 @@ const WBot = (() => {
   const isBot = s => !!(players[s] && players[s].bot);
 
   /* ---------- version check ---------- */
-  const APP_VER = 26;
+  const APP_VER = 27;
   function reloadFresh(v) {
     try { if (sessionStorage.getItem('cg-reload') === String(v)) return; sessionStorage.setItem('cg-reload', String(v)); } catch (e) { return; }
     const q = new URLSearchParams();
@@ -1777,7 +1807,7 @@ const WBot = (() => {
   const ADMIN_EMAIL = 'pspcom@gmail.com';
   const H2 = {
     he: {
-      newVer: 'יש גרסה חדשה – טוען מחדש…', pauseBtn: '⏸ הפסקה', pauseToo: '⏸ גם אני יוצא/ת להפסקה', pauseH: '⏸ הפסקה', backBtn: 'חזרתי',
+      newVer: 'יש גרסה חדשה – טוען מחדש…', endHandBtn: 'סיים סיבוב', youConfirmed: 'אישרת ✓', keepPlayNote: 'אפשר להמשיך לשחק. הסיבוב ייגמר כשכולם יאשרו.', pauseBtn: '⏸ הפסקה', pauseToo: '⏸ גם אני יוצא/ת להפסקה', pauseH: '⏸ הפסקה', backBtn: 'חזרתי',
       pauseMine: 'יצאת להפסקה. המשחק עוצר עד שתחזור/י ותלחץ/י "חזרתי".', pauseAlso: l => `גם ${l} בהפסקה.`,
       pauseOther: l => `${l} יצא/ה להפסקה קצרה. המשחק ממתין לחזרה.`, resumeQ: n => `${n} חזר/ה. ממשיכים?`, resumeBtn: 'המשך',
       pauseWait: l => `ממתינים ל: ${l}`, forceBtn: 'המשך עכשיו', forceNote: 'כמארח/ת אפשר להמשיך בלי לחכות.', rejoin: (c, gm) => `↩ חזרה לשולחן ${c} · ${gm}`, leftLobby: n => `${n} עזב/ה את השולחן`, leftGame: n => `${n} עזב/ה את השולחן. רובוט ממשיך במקומו/ה.`,
@@ -1810,7 +1840,7 @@ const WBot = (() => {
     },
     en: {
       newVer: 'A new version is available – reloading…',
-      pauseBtn: '⏸ Break', pauseToo: '⏸ I need a break too', pauseH: '⏸ Break', backBtn: "I'm back",
+      endHandBtn: 'End hand', youConfirmed: 'You confirmed ✓', keepPlayNote: 'You can keep playing. The hand ends when everyone confirms.', pauseBtn: '⏸ Break', pauseToo: '⏸ I need a break too', pauseH: '⏸ Break', backBtn: "I'm back",
       pauseMine: 'You are on a break. The game waits until you return and press "I\'m back".', pauseAlso: l => `${l} is on a break too.`,
       pauseOther: l => `${l} stepped away for a short break. The game is waiting.`, resumeQ: n => `${n} is back. Continue?`, resumeBtn: 'Continue',
       pauseWait: l => `Waiting for: ${l}`, forceBtn: 'Continue now', forceNote: 'As host you can continue without waiting.', rejoin: (c, gm) => `↩ Back to table ${c} · ${gm}`,
@@ -2115,6 +2145,7 @@ const WBot = (() => {
     st.claiming = v.claiming != null ? v.claiming : null;
     st.claimCards = list(v.claimCards);
     st.claimAck = arr4(v.claimAck, false);
+    st.finishAck = v.finishAck ? arr4(v.finishAck, false) : null;
     st.claimed = v.claimed || null;
     st.tricksPlayed = v.tricksPlayed || 0;
     st.pause = pnorm(v.pause);
@@ -2141,9 +2172,9 @@ const WBot = (() => {
     if (UI.currentModal() === 'waiting') UI.closeModal('waiting');
     const reveal = pub.phase === 'playing' && pub.passDir !== 3 && pub.tricksPlayed === 0 && myHand.received.length === 3 &&
       revealAck !== pub.handNum && !pub.trick.some(t => t.seat === mySeat);
-    const myTurn = pub.phase === 'playing' && pub.turn === mySeat && !sent && !reveal && pub.claiming == null;
+    const myTurn = pub.phase === 'playing' && pub.turn === mySeat && !sent && !reveal;
     const passing = pub.phase === 'passing' && !pub.passDone[mySeat];
-    const st = Common.statusFor(pub, mySeat, N, { armed: myTurn && armed });
+    const st = Common.statusFor(Object.assign({}, pub, { claiming: null }), mySeat, N, { armed: myTurn && armed });
     const hand = Hearts.sortHand(myHand.cards);
     const legal = myTurn ? Hearts.legalPlays(hand, pub.trick, pub.heartsBroken, pub.tricksPlayed === 0) : null;
     UI.render({
@@ -2154,21 +2185,32 @@ const WBot = (() => {
       hand, raised: reveal ? myHand.received : [], legal, selected: passing ? [...sel] : (armed ? [armed] : []),
       received: pub.tricksPlayed === 0 ? myHand.received : [],
       interactive: passing || myTurn,
-      status: hostBanner() || (reveal ? t('gotCards', UI.esc(N[(mySeat + [3, 1, 2, 0][pub.passDir]) % 4])) : '') || (pub.finishAsk && !isHost() ? t('hostDecides') : '') || (pub.trick.length ? '' : st.center),
+      status: hostBanner() || (reveal ? t('gotCards', UI.esc(N[(mySeat + [3, 1, 2, 0][pub.passDir]) % 4])) : '') || (pub.trick.length ? '' : st.center),
       actions: passing && !sent ? [{ key: 'pass', label: t('passBtn', sel.size), disabled: sel.size !== 3 }]
-        : reveal ? [{ key: 'revealOk', label: t('cont') }]
-        : pub.phase === 'playing' && pub.claiming != null && !pub.claimAck[mySeat] && !sent ? [{ key: 'claimOk', label: t('ok') }] : [],
+        : reveal ? [{ key: 'revealOk', label: t('cont') }] : [],
     });
     endModal(N);
-    finishModal();
+    claimBar(N);
     pauseModal();
   }
-  function finishModal() {
-    if (!(pub.finishAsk && isHost() && g)) return UI.closeModal('finish');
-    if (UI.currentModal() === 'finish') return;
-    UI.modal('finish', `<h2>${t('allTakenH')}</h2><p>${t('allTakenP')}</p>`, [
-      { label: t('finishHand'), onClick: () => { UI.closeModal(); Hearts.finishHand(g); hostStep(); } },
-      { label: t('keepPlaying'), ghost: true, onClick: () => { UI.closeModal(); g.playOut = true; hostStep(); } }]);
+  // banner above the table: a claim / "all points taken" message; play continues until every human confirms
+  function claimBar(N) {
+    let el = document.getElementById('claimBar');
+    const on = pub && pub.phase === 'playing' && (pub.claiming != null || pub.finishAck);
+    if (!on) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'claimBar'; document.body.appendChild(el); }
+    const isClaim = pub.claiming != null, ack = isClaim ? pub.claimAck : pub.finishAck;
+    let msg = t('allTakenH');
+    if (isClaim) {
+      const left = 13 - pub.tricksPlayed, moon = pub.claimType === 'moon', w = pub.claiming;
+      msg = moon ? (w === mySeat ? t('claimMoonYou') : t('claimMoonOther', UI.esc(N[w])))
+        : (w === mySeat ? t('claimYou', left) : t('claimOther', UI.esc(N[w]), left));
+    }
+    const wait = [0, 1, 2, 3].filter(s => !ack[s]).map(s => UI.esc(N[s]));
+    el.dir = I18N.dir;
+    el.innerHTML = `<div>${msg}</div><div class="cb-row">${ack[mySeat] ? `<span>${h('youConfirmed')}</span>` : `<button class="btn" id="cbOk">${h('endHandBtn')}</button>`}${wait.length ? `<small>${h('pauseWait', wait.join(', '))}</small>` : ''}</div><small class="cb-note">${h('keepPlayNote')}</small>`;
+    const b = el.querySelector('#cbOk');
+    if (b) b.onclick = () => { b.disabled = true; send({ type: isClaim ? 'claimOk' : 'finishOk' }); };
   }
   function playersView(N, st) {
     return [0, 1, 2, 3].map(s => {
@@ -2368,7 +2410,7 @@ const WBot = (() => {
       names: st.names, target: st.target || 100, scores: st.scores, history: st.history, handNum: st.handNum,
       phase: st.phase, seq: st.seq || 0, passDir: st.passDir, passDone: st.passDone, ready: st.ready,
       trick: st.trick, lastTrick: st.lastTrick, trickWinner: st.trickWinner, taken: st.taken, played: st.played,
-      claiming: st.claiming, claimType: st.claimType || null, claimed: st.claimed, claimAck: st.claimAck, playOut: !!st.playOut, heartsBroken: !!st.heartsBroken, tricksPlayed: st.tricksPlayed, moon: st.moon, handDelta: st.handDelta,
+      claiming: st.claiming, claimType: st.claimType || null, claimed: st.claimed, claimAck: st.claimAck, finishAck: st.finishAck, playOut: false, heartsBroken: !!st.heartsBroken, tricksPlayed: st.tricksPlayed, moon: st.moon, handDelta: st.handDelta,
       winners: st.winners.length ? st.winners : null, turn: st.turn, leader: st.leader != null ? st.leader : -1,
       hands: hs.map(h => list(h && h.cards)), received: hs.map(h => list(h && h.received)),
       passSel: hs.map(h => (h && h.passSel ? list(h.passSel) : null)), pause: st.pause,
@@ -2386,7 +2428,8 @@ const WBot = (() => {
     if (g.game === 'whist') return wHostAction(seat, a);
     let ok = false;
     if (a.type === 'pass') ok = Hearts.setPass(g, seat, list(a.cards));
-    else if (a.type === 'play') { const ask = Hearts.canFinish(g); ok = Hearts.playCard(g, seat, a.card); if (ok && ask) g.playOut = true; }
+    else if (a.type === 'play') ok = Hearts.playCard(g, seat, a.card);
+    else if (a.type === 'finishOk') ok = Hearts.ackFinish(g, seat);
     else if (a.type === 'ready') ok = Hearts.setReady(g, seat);
     else if (a.type === 'claimOk') ok = Hearts.ackClaim(g, seat);
     if (ok) hostStep(); else hostPublish(); // republish so the client un-sticks
@@ -2436,6 +2479,8 @@ const WBot = (() => {
         if (isBot(s) && !g.passDone[s]) { Hearts.setPass(g, s, Bot.choosePass(g.hands[s], g, s)); changed = true; }
       if (g.phase === 'playing' && g.claiming != null) for (let s = 0; s < 4; s++)
         if (isBot(s) && !g.claimAck[s]) { Hearts.ackClaim(g, s); changed = true; }
+      if (g.phase === 'playing' && g.finishAck) for (let s = 0; s < 4; s++)
+        if (isBot(s) && !g.finishAck[s]) { Hearts.ackFinish(g, s); changed = true; }
       if (g.phase === 'handEnd') for (let s = 0; s < 4; s++)
         if (isBot(s) && !g.ready[s]) { Hearts.setReady(g, s); changed = true; }
     }
@@ -2443,12 +2488,15 @@ const WBot = (() => {
   function hostStep() { if (g && g.pause) { clearTimeout(hostTimer); return hostRepublish(); } if (g && g.game === 'rummy') return rHostStep(); if (g && g.game === 'whist') return wHostStep(); hostAutoBots(); hostPublish(); hostSchedule(); }
   function hostSchedule() {
     clearTimeout(hostTimer);
-    if (g.phase === 'trickEnd') hostTimer = setTimeout(() => { Hearts.collectTrick(g); hostStep(); }, SPEED.trick);
-    else if (g.claiming != null) { /* waiting for every human to confirm */ }
-    else if (Hearts.claimant(g) >= 0) { Hearts.startClaim(g, isBot); hostStep(); }
-    else if (g.phase === 'playing' && isBot(g.turn))
-      if (!(Hearts.canFinish(g) && !g.playOut))
-        hostTimer = setTimeout(() => { Hearts.playCard(g, g.turn, Bot.choosePlay(g, g.turn)); hostStep(); }, SPEED.bot);
+    if (g.phase === 'trickEnd') { hostTimer = setTimeout(() => { Hearts.collectTrick(g); hostStep(); }, SPEED.trick); return; }
+    if (g.phase !== 'playing') return;
+    // announce (without stopping play): all points taken, or someone is sure to take every trick / every point
+    if (g.claiming == null && !g.finishAck) {
+      if (Hearts.canFinish(g)) { if (Hearts.askFinish(g, isBot)) return hostStep(); }
+      else if (Hearts.claimant(g) >= 0) { Hearts.startClaim(g, isBot); return hostStep(); }
+    }
+    if (isBot(g.turn))
+      hostTimer = setTimeout(() => { if (g.phase === 'playing' && isBot(g.turn)) { Hearts.playCard(g, g.turn, Bot.choosePlay(g, g.turn)); hostStep(); } }, SPEED.bot);
   }
   function hostPublish() {
     g.seq = (g.seq || 0) + 1;
@@ -2462,7 +2510,7 @@ const WBot = (() => {
       claimAck: g.claimAck || [false, false, false, false],
       claimCards: g.claiming != null ? Hearts.sortHand(g.hands[g.claiming]) : null, claimed: g.claimed || null,
       claimPts: g.claiming != null ? g.hands.flat().reduce((a, c) => a + Hearts.pts(c), 0) : null,
-      playOut: !!g.playOut, finishAsk: Hearts.canFinish(g) && !g.playOut, pause: g.pause || null,
+      finishAck: g.finishAck || null, pause: g.pause || null,
     };
     const up = { state: JSON.parse(JSON.stringify(st)) };
     for (let s = 0; s < 4; s++) up['hands/' + s] = { cards: g.hands[s], received: g.received[s] || [], passSel: g.passSel[s] || null };
