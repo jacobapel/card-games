@@ -1,4 +1,4 @@
-<!-- index.html | עודכן: 2026-12-12 19:00 (UTC+2) -->
+<!-- index.html | עודכן: 2026-12-13 12:55 (UTC+2) -->
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
@@ -441,6 +441,7 @@ const Hearts = (() => {
       g.trickWinner = trickWinner(g.trick);
       g.phase = 'trickEnd'; g.turn = -1;
     } else g.turn = (seat + 1) % 4;
+    if (g.claiming != null && g.claimType === 'moon' && !moonHolds(g)) { g.claiming = null; g.claimType = null; g.claimAck = four(false); }
     return true;
   }
   function collectTrick(g) {
@@ -458,7 +459,8 @@ const Hearts = (() => {
   // between tricks: finish a fully confirmed claim, or drop one that is no longer certain
   function settleClaims(g) {
     if (g.claiming != null) {
-      if (g.tricksPlayed <= 11) {   // still certain after the trick just played?
+      const done = g.claimType === 'moon' && !g.hands.flat().some(c => pts(c) > 0);   // moon already complete
+      if (g.tricksPlayed <= 11 && !done) {   // still certain after the trick just played?
         const w = g.claiming; g.claiming = null;
         if (claimant(g) === w) { g.claiming = w; g.claimType = claimMemo.kind || g.claimType; }
         else { g.claimType = null; g.claimAck = four(false); return; }
@@ -501,19 +503,41 @@ const Hearts = (() => {
     const key = hands.join('|') + '#' + trick.map(x => x.seat + x.card).join(',') + '#' + turn + (hb ? 1 : 0);
     if (memo.has(key)) return memo.get(key);
     const legal = legalPlays(hands[turn], trick, hb, false);
-    const tryCard = c => {
-      const h = hands.slice(); h[turn] = hands[turn].filter(x => x !== c);
-      const tr = trick.concat([{ seat: turn, card: c }]);
-      const nhb = hb || suit(c) === 'H';
-      if (tr.length < 4) return takesAllPoints(h, tr, (turn + 1) % 4, nhb, p, memo);
-      const w = trickWinner(tr);
-      if (w !== p && tr.some(x => pts(x.card) > 0)) return false;
-      if (h.every(x => !x.some(c2 => pts(c2) > 0))) return true; // no points left anywhere
-      return takesAllPoints(h, [], w, nhb, p, memo);
-    };
+    const tryCard = c => afterCard(hands, trick, turn, hb, p, c, memo);
     const r = turn === p ? legal.some(tryCard) : legal.every(tryCard);
     memo.set(key, r);
     return r;
+  }
+  // after `turn` plays c: can p still make sure of taking every remaining point?
+  function afterCard(hands, trick, turn, hb, p, c, memo) {
+    const h = hands.slice(); h[turn] = hands[turn].filter(x => x !== c);
+    const tr = trick.concat([{ seat: turn, card: c }]);
+    const nhb = hb || suit(c) === 'H';
+    if (tr.length < 4) return takesAllPoints(h, tr, (turn + 1) % 4, nhb, p, memo);
+    const w = trickWinner(tr);
+    if (w !== p && tr.some(x => pts(x.card) > 0)) return false;
+    if (h.every(x => !x.some(c2 => pts(c2) > 0))) return true; // no points left anywhere
+    return takesAllPoints(h, [], w, nhb, p, memo);
+  }
+  const smallHands = g => g.hands.every(h => h.length <= 5);
+  // the card that keeps a moon claim alive (for a robot that made it), or null
+  function claimCard(g, seat) {
+    if (g.claiming !== seat || g.claimType !== 'moon') return null;
+    const legal = legalFor(g, seat);
+    if (smallHands(g)) {
+      const memo = new Map();
+      return legal.find(c => afterCard(g.hands, g.trick, seat, g.heartsBroken, seat, c, memo)) || null;
+    }
+    // big hands (quick rule: nobody else has hearts or points): lead the highest heart
+    const hs = legal.filter(c => suit(c) === 'H').sort((a, b) => rank(b) - rank(a));
+    return !g.trick.length && hs.length ? hs[0] : null;
+  }
+  // after every card: is a moon claim still certain? (a player can break it on purpose)
+  function moonHolds(g) {
+    const p = g.claiming;
+    if (g.phase === 'trickEnd') return g.trickWinner === p || !g.trick.some(x => pts(x.card) > 0);
+    if (!g.trick.length || !smallHands(g)) return true;   // checked again between tricks
+    return takesAllPoints(g.hands, g.trick, g.turn, g.heartsBroken, p, new Map());
   }
   // Seat that has taken every point so far and is sure to take all the remaining points too (a certain moon), or -1.
   function moonClaimant(g) {
@@ -616,7 +640,7 @@ const Hearts = (() => {
   }
   return { SUITS, SYM, SUIT_NAME, suit, rank, rankTxt, pts, sortHand, deal, passTarget,
     legalPlays, trickWinner, newGame, startHand, setPass, legalFor, playCard,
-    collectTrick, setReady, canFinish, finishHand, askFinish, ackFinish, claimant, claimAll, startClaim, ackClaim, winsAll, takesAllPoints };
+    collectTrick, setReady, canFinish, finishHand, askFinish, ackFinish, claimant, claimCard, claimAll, startClaim, ackClaim, winsAll, takesAllPoints };
 })();
 if (typeof module !== 'undefined') module.exports = Hearts;
 
@@ -1679,7 +1703,7 @@ const WBot = (() => {
   const isBot = s => !!(players[s] && players[s].bot);
 
   /* ---------- version check ---------- */
-  const APP_VER = 27;
+  const APP_VER = 28;
   function reloadFresh(v) {
     try { if (sessionStorage.getItem('cg-reload') === String(v)) return; sessionStorage.setItem('cg-reload', String(v)); } catch (e) { return; }
     const q = new URLSearchParams();
@@ -2496,7 +2520,7 @@ const WBot = (() => {
       else if (Hearts.claimant(g) >= 0) { Hearts.startClaim(g, isBot); return hostStep(); }
     }
     if (isBot(g.turn))
-      hostTimer = setTimeout(() => { if (g.phase === 'playing' && isBot(g.turn)) { Hearts.playCard(g, g.turn, Bot.choosePlay(g, g.turn)); hostStep(); } }, SPEED.bot);
+      hostTimer = setTimeout(() => { if (g.phase === 'playing' && isBot(g.turn)) { Hearts.playCard(g, g.turn, Hearts.claimCard(g, g.turn) || Bot.choosePlay(g, g.turn)); hostStep(); } }, SPEED.bot);
   }
   function hostPublish() {
     g.seq = (g.seq || 0) + 1;
