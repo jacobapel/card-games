@@ -1,4 +1,4 @@
-<!-- index.html | עודכן: 2026-12-13 12:55 (UTC+2) -->
+<!-- index.html | עודכן: 2026-12-13 19:52 (UTC+2) -->
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
@@ -252,6 +252,7 @@ tr.clk:hover td{background:rgba(201,162,74,.12)}
 .ropts{display:flex;gap:10px}
 #claimBar{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 64px);z-index:40;width:max-content;max-width:min(92vw,520px);background:#2b0a11;color:#f6ead6;border:2px solid #c9a24a;border-radius:16px;padding:8px 14px;box-shadow:0 8px 22px rgba(0,0,0,.45);text-align:center;font-size:.92rem;line-height:1.35}
 #claimBar .cb-row{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:6px}
+#claimBar .claim-cards{margin-top:8px}
 #claimBar .btn{padding:6px 16px;font-size:.92rem}
 #claimBar .cb-note{display:block;opacity:.75;margin-top:4px;font-size:.78rem}
 #wopts{flex-wrap:wrap;align-items:flex-end}#wopts .field{flex:1 1 28%;min-width:0}#wopts input{width:100%;min-width:0;box-sizing:border-box}#wopts label{font-size:.8rem}
@@ -1703,7 +1704,7 @@ const WBot = (() => {
   const isBot = s => !!(players[s] && players[s].bot);
 
   /* ---------- version check ---------- */
-  const APP_VER = 28;
+  const APP_VER = 30;
   function reloadFresh(v) {
     try { if (sessionStorage.getItem('cg-reload') === String(v)) return; sessionStorage.setItem('cg-reload', String(v)); } catch (e) { return; }
     const q = new URLSearchParams();
@@ -2231,8 +2232,10 @@ const WBot = (() => {
         : (w === mySeat ? t('claimYou', left) : t('claimOther', UI.esc(N[w]), left));
     }
     const wait = [0, 1, 2, 3].filter(s => !ack[s]).map(s => UI.esc(N[s]));
+    // show the claimant's whole hand so everyone can check
+    const cards = isClaim && pub.claiming !== mySeat ? (pub.claimCards || []).map(UI.cardHTML).join('') : '';
     el.dir = I18N.dir;
-    el.innerHTML = `<div>${msg}</div><div class="cb-row">${ack[mySeat] ? `<span>${h('youConfirmed')}</span>` : `<button class="btn" id="cbOk">${h('endHandBtn')}</button>`}${wait.length ? `<small>${h('pauseWait', wait.join(', '))}</small>` : ''}</div><small class="cb-note">${h('keepPlayNote')}</small>`;
+    el.innerHTML = `<div>${msg}</div>${cards ? `<div class="claim-cards">${cards}</div>` : ''}<div class="cb-row">${ack[mySeat] ? `<span>${h('youConfirmed')}</span>` : `<button class="btn" id="cbOk">${h('endHandBtn')}</button>`}${wait.length ? `<small>${h('pauseWait', wait.join(', '))}</small>` : ''}</div><small class="cb-note">${h('keepPlayNote')}</small>`;
     const b = el.querySelector('#cbOk');
     if (b) b.onclick = () => { b.disabled = true; send({ type: isClaim ? 'claimOk' : 'finishOk' }); };
   }
